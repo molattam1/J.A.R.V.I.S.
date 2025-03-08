@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import QPalette, QColor
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWebEngineWidgets import QWebEngineView
+import time
 
 # --- Thread for Streaming AI Response ---
 class OllamaResponseThread(QThread):
