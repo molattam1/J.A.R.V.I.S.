@@ -1,6 +1,6 @@
-# Jarvis AI
+# J.A.R.V.I.S. - Just a Rather Very Intelligent System
 
-**Jarvis AI** is a personal assistant built with Python, integrating voice recognition, text-to-speech, and a user-friendly PyQt6 GUI to deliver a seamless user experience. Jarvis leverages local and remote AI capabilities to execute commands, answer questions, and automate tasks.
+**J.A.R.V.I.S.** is a personal assistant built with Python, integrating voice recognition, text-to-speech, and a user-friendly PyQt6 GUI to deliver a seamless user experience. Jarvis leverages local and remote AI capabilities to execute commands, answer questions, and automate tasks.
 
 ---
 
