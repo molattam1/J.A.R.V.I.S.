@@ -172,6 +172,3 @@ cython_debug/
 
 # Ignore all .wav files
 *.wav
-
-# Ignore Jupyter Lab files
-jarvis
