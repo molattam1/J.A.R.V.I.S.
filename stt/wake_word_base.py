@@ -1,9 +1,10 @@
 import pyaudio
 import numpy as np
 from openwakeword.model import Model
+import time
 
 # Settings
-CHUNK_SIZE = 1280  # Adjust if needed
+CHUNK_SIZE = 2560  # Adjust if needed
 MODEL_PATH = "hey jarvis"  # Path to wake word model
 CONFIDENCE_THRESHOLD = 0.6  # 60%
 
@@ -14,16 +15,22 @@ owwModel = Model(wakeword_models=[MODEL_PATH], inference_framework="onnx") # Loa
 print("Listening for wake word...")
 
 try:
-    while True:
-        
-        audio_data = np.frombuffer(mic_stream.read(CHUNK_SIZE), dtype=np.int16) # Capture audio
-        prediction = owwModel.predict(audio_data) # Get wake word prediction
+    COOLDOWN_TIME = 3  # Seconds
+    last_detection_time = 0  # Track last wake word detection time
 
-        # Check confidence and print only if detected
+    while True:
+        audio_data = np.frombuffer(mic_stream.read(CHUNK_SIZE), dtype=np.int16)
+        prediction = owwModel.predict(audio_data)
+
         for model_name, score in prediction.items():
             if score >= CONFIDENCE_THRESHOLD:
-                print(f"Wakeword Detected! ({model_name}: {score:.2f})")
-                print("Initiating Jarvis...")  
+                current_time = time.time()
+
+                # Check if cooldown time has passed
+                if current_time - last_detection_time >= COOLDOWN_TIME:
+                    print(f"Wakeword Detected! ({model_name}: {score:.2f})")
+                    print("Initiating Jarvis...")
+                    last_detection_time = current_time  # Reset cooldown timer
 
 except KeyboardInterrupt:
     print("\nStopping...")
