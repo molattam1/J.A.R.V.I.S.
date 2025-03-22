@@ -143,6 +143,11 @@ Think you can improve this? Good—fork it, fix it, submit it. Got something imp
 
 ---
 
+## Community & Support
+- Join our **Discord**: [J.A.R.V.I.S. Community](https://discord.gg/yourinvite)
+- Follow us on **Twitter**: [@J.A.R.V.I.S._forreal](https://twitter.com/AERO_drones)
+- Check our **Forum**: [J.A.R.V.I.S. Discussions](https://github.com/yourusername/AERO/discussions)
+
 ## License
 
 MIT License—open-source, so you can do something useful with your free time. Check [LICENSE](LICENSE) for details.
