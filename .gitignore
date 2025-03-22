@@ -172,3 +172,21 @@ cython_debug/
 
 # Ignore all .wav files
 *.wav
+*.mp3
+*.mp4
+*.avi
+*.mov
+*.flv
+*.wmv
+*.swf
+*.mkv
+*.webm
+*.mpg
+*.mpeg
+*.m4v
+*.3gp
+*.3g2
+*.flac
+*.ogg
+*.oga
+*.opus
