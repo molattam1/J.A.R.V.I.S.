@@ -194,4 +194,6 @@ cython_debug/
 stt/models/*
 models/*
 
+assets
+
 .idea
