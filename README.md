@@ -1,4 +1,5 @@
 # J4R-VIS – Just A Robust Very Intelligent System
+"J4R-VIS: Smarter. Faster. Always Listening."
 
 Alright, look. This is **J.A.R.V.I.S.**, your AI assistant—built smarter than whatever half-baked tech you're used to. It runs mainly on Python, obviously, and it's engineered to actually make your life easier.
 
