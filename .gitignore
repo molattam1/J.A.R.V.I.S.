@@ -193,3 +193,5 @@ cython_debug/
 
 stt/models/*
 models/*
+
+.idea
