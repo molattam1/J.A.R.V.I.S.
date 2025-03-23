@@ -191,4 +191,5 @@ cython_debug/
 *.oga
 *.opus
 
+stt/models/*
 models/*
