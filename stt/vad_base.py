@@ -5,7 +5,7 @@ from silero_vad import get_speech_timestamps
 
 # Load Silero VAD model and utilities
 torch.hub.set_dir("./models")  # Set the directory for torch.hub
-model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad', model='silero_vad', force_reload=False)
+vad_model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad', model='silero_vad', force_reload=False)
 (get_speech_timestamps, _, read_audio, _, _) = utils
 
 # PyAudio parameters
@@ -18,6 +18,7 @@ stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, f
 
 # Function to normalize audio input
 def int2float(sound):
+    """Normalize int16 audio samples to float32."""
     abs_max = np.abs(sound).max()
     sound = sound.astype('float32')
     if abs_max > 0:
@@ -25,9 +26,10 @@ def int2float(sound):
     return sound.squeeze()
 
 # Function to validate model predictions
-def validate(model, inputs: torch.Tensor, sr: int = 16000):
+def validate_vad(vad_model, inputs: torch.Tensor, sr: int = 16000):
+    """Get the VAD model's confidence for the given audio tensor."""
     with torch.no_grad():
-        outs = model(inputs, sr)  # ✅ Pass `sr` explicitly
+        outs = vad_model(inputs, sr)  # ✅ Pass `sr` explicitly
     return outs
 
 print("Listening for speech...")

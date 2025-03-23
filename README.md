@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. – Just a Rather Very Intelligent System
+# J4R-VIS – Just A Robust Very Intelligent System
 
 Alright, look. This is **J.A.R.V.I.S.**, your AI assistant—built smarter than whatever half-baked tech you're used to. It runs mainly on Python, obviously, and it's engineered to actually make your life easier.
 
@@ -28,12 +28,12 @@ Built with PyQt6—because software should look good without getting in the way.
 
 ## Features (That Actually Matter)
 
-- **Voice Commands**: Speak clearly, or don’t. It’ll probably figure it out anyway. Thanks to the wide-range of availble ASR models you can choose from.
+- **Voice Commands**: Speak clearly, or don’t. It’ll probably figure it out anyway. Thanks to the wide-range of available ASR models you can choose from.
 - **Customizable Commands**: Use the Doctrine Manager to customize input commands your way—if you're into that.
 - **Local RAG Database**: Stores your stuff securely and instantly accessible. No cloud nonsense.
 - **Privacy Mode**: Everything stays local. Your business stays yours.
 
-> ⚠️ **Disclaimer**: Powerful tech equals responsibility. Sandbox or VM is recommended. Ignore this if you think you're invincible, but don't say you weren't warned.
+> ⚠️ **Disclaimer**: Powerful tech equals responsibility. Sandbox or VM is recommended. Ignore this if you think you're invincible, but don't say you were not warned.
 
 ---
 
@@ -97,7 +97,7 @@ Install Python dependencies:
 ```bash
 pip install -r requirements.txt
 ```
-Install final dependancies:
+Install final dependencies:
 ```bash
 python pre_first_run.py
 ```

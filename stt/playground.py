@@ -4,7 +4,6 @@ import torch
 import os
 import wave
 import time
-from silero_vad import get_speech_timestamps
 from openwakeword.model import Model
 import torchaudio
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, pipeline
@@ -43,7 +42,7 @@ vad_model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad', model='sile
 device = "cuda"
 torch_dtype = torch.float16
 
-model_id = "openai/whisper-large-v3-turbo"
+model_id = "medium.en"
 
 # Load model and processor
 asr_model = AutoModelForSpeechSeq2Seq.from_pretrained(model_id, torch_dtype=torch_dtype, low_cpu_mem_usage=False, use_safetensors=True).to(device)
@@ -60,6 +59,7 @@ pipe = pipeline(
     device=device,
 )
 
+# Function to normalize audio input
 def int2float(sound):
     """Normalize int16 audio samples to float32."""
     abs_max = np.abs(sound).max()
@@ -68,10 +68,11 @@ def int2float(sound):
         sound *= 1/32768
     return sound.squeeze()
 
-def validate_vad(model, inputs: torch.Tensor, sr: int = 16000):
+# Function to validate model predictions
+def validate_vad(vad_model, inputs: torch.Tensor, sr: int = 16000):
     """Get the VAD model's confidence for the given audio tensor."""
     with torch.no_grad():
-        outs = model(inputs, sr)
+        outs = vad_model(inputs, sr)  # ✅ Pass `sr` explicitly
     return outs
 
 def record_via_vad():
@@ -174,7 +175,7 @@ try:
                 current_time = time.time()
                 # Enforce a cooldown between wake word activations
                 if current_time - last_detection_time >= COOLDOWN_TIME:
-                    print(f"Wakeword Detected! ({model_name}: {score:.2f})")
+                    print(f"Wake word Detected! ({model_name}: {score:.2f})")
                     print("Initiating Jarvis...")
                     last_detection_time = current_time
                     # Call the recording function that uses VAD
