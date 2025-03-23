@@ -8,6 +8,9 @@ import torch
 import numpy as np
 from openwakeword.model import Model
 import nemo.collections.asr as nemo_asr
+from pydub import AudioSegment
+from pydub.playback import play
+import threading
 
 
 # --- Load Models ---
@@ -25,6 +28,11 @@ CONFIDENCE_THRESHOLD, COOLDOWN_TIME, SILENCE_THRESHOLD = 0.5, 2, 2
 # --- Initialize PyAudio ---
 audio = pyaudio.PyAudio()
 mic_stream_wake = audio.open(format=FORMAT, channels=CHANNELS, rate=16000, input=True, frames_per_buffer=WAKE_CHUNK_SIZE)
+
+
+def play_sound():
+    sound = AudioSegment.from_file("/home/finch/J.A.R.V.I.S./assets/sounds/startup.wav")  # Replace with your sound
+    play(sound)
 
 
 def clean_text(text):
@@ -100,6 +108,7 @@ def listen_for_wake_word():
 
         if max(prediction.values()) >= CONFIDENCE_THRESHOLD:
             print("Wake word detected! Initiating continuous VAD...")
+            threading.Thread(target=play_sound, daemon=True).start()
             break  # Exit wake word loop and start VAD
 
     # Move to VAD processing
