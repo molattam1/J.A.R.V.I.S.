@@ -21,18 +21,24 @@ CONFIDENCE_THRESHOLD, SILENCE_THRESHOLD = 0.5, 2
 audio = pyaudio.PyAudio()
 mic_stream = audio.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=WAKE_CHUNK_SIZE)
 
-# Start wake word detection
-try:
-    listen_for_wake_word(
-        mic_stream,
-        oww_model,
-        callback=lambda: record_via_vad(audio, vad_model, asr_model, lambda f: transcribe_and_print(f, asr_model), RATE, VAD_CHUNK, SILENCE_THRESHOLD),
-        threshold=CONFIDENCE_THRESHOLD,
-        chunk_size=WAKE_CHUNK_SIZE
-    )
-except KeyboardInterrupt:
-    print("\nStopping...")
-finally:
+# listen_for_wake_word() parameters
+params = {
+    "mic_stream": mic_stream,
+    "model": oww_model,
+    "callback": lambda: record_via_vad(audio, vad_model, asr_model, lambda f: transcribe_and_print(f, asr_model), RATE, VAD_CHUNK, SILENCE_THRESHOLD),
+    "threshold": CONFIDENCE_THRESHOLD,
+    "chunk_size": WAKE_CHUNK_SIZE
+}
+
+def cleanup():
     mic_stream.stop_stream()
     mic_stream.close()
     audio.terminate()
+
+# Start wake word detection
+try:
+    listen_for_wake_word(**params)
+except KeyboardInterrupt:
+    print("\nStopping...")
+finally:
+    cleanup()

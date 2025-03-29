@@ -7,7 +7,7 @@ from pydub.playback import play
 
 
 def play_sound():
-    sound = AudioSegment.from_file("/assets/sounds/startup.wav")
+    sound = AudioSegment.from_file("/home/finch/J.A.R.V.I.S./assets/sounds/startup.wav")
     play(sound)
 
 def listen_for_wake_word(mic_stream, model, callback, threshold=0.5, chunk_size=3000):
