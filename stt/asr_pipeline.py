@@ -10,7 +10,7 @@ from wakeword_module import listen_for_wake_word
 # Load models
 oww_model = Model(wakeword_models=["hey jarvis"], inference_framework="onnx")
 vad_model, _ = torch.hub.load('snakers4/silero-vad', 'silero_vad')
-asr_model = nemo_asr.models.ASRModel.from_pretrained("nvidia/canary-1b-flash")
+asr_model = nemo_asr.models.ASRModel.from_pretrained("nvidia/canary-180m-flash")
 
 # Audio settings
 RATE, CHANNELS, FORMAT = 16000, 1, pyaudio.paInt16
