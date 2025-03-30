@@ -15,4 +15,4 @@ GPU: Geforce GTX 1660ti (Notebook) - 6144MiB VRAM
 | Phi-3 | 2.9 GB | 48.3% | n_ctx=512, n_threads=16, n_gpu_layers=16 |
 
 -----------------------------
-Total Current System: 4,724 MiB (4.6 GB)
+Total Current System: 4,724 MiB (4.7 GB)
