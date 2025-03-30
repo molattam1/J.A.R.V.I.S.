@@ -1,5 +1,5 @@
-# J4R-VIS – Just A Robust Very Intelligent System
-"J4R-VIS: Smarter. Faster. Always Listening."
+# JARVIS – Just A Rather Very Intelligent System
+"JARVIS: Smarter. Faster. Always Listening."
 
 Alright, look. This is **J.A.R.V.I.S.**, your AI assistant—built smarter than whatever half-baked tech you're used to. It runs mainly on Python, obviously, and it's engineered to actually make your life easier.
 
@@ -11,7 +11,7 @@ Alright, look. This is **J.A.R.V.I.S.**, your AI assistant—built smarter than 
 
 J.A.R.V.I.S. actually listens to you (unlike most people):
 - **Wake Word Detection**: Uses [OpenWakeWord](https://github.com/dscripka/openWakeWord), because it’s fast, very lightweight and doesn’t waste your time.
-- **Speech-to-Text (STT)**: [Whisper](https://github.com/openai/whisper) gives near-perfect transcription accuracy.
+- **Speech-to-Text (STT)**: [Canary](https://huggingface.co/nvidia/canary-1b-flash) gives very fast near-perfect transcription accuracy.
 
 ### Powerhouse Intelligence
 
@@ -20,11 +20,6 @@ J.A.R.V.I.S. actually listens to you (unlike most people):
 ### Text-to-Speech (TTS) That Doesn't Suck
 
 [Kokoro TTS](https://github.com/hexgrad/kokoro)—efficient, clear, and disturbingly human. You’ll actually enjoy listening to this thing.
-
-### User Interface
-
-Built with PyQt6—because software should look good without getting in the way. Fully customizable, but don’t overthink it.
-
 ---
 
 ## Features (That Actually Matter)
@@ -41,12 +36,12 @@ Built with PyQt6—because software should look good without getting in the way.
 ## 🛠 Tech Stack (The Essentials)
 
 ### Core
-- **[Whisper.cpp](https://github.com/ggerganov/whisper.cpp)**: Accurate voice recognition.
+- **[Canary-1b-flash](https://huggingface.co/nvidia/canary-1b-flash)**: Accurate and fast voice recognition.
 - **[Llama.cpp](https://github.com/ggml-org/llama.cpp)**: Local, blazing-fast LLM inference.
 - **[Kokoro TTS](https://github.com/hexgrad/kokoro)**: Human-like speech without the overhead.
-- **PyQt6**: UI that doesn’t make your eyes bleed.
 
 ### Supporting Tools
+- **[Nvidia NeMo](https://github.com/NVIDIA/NeMo)**
 - **[ONNX](https://github.com/onnx/onnx)**
 - **[PyTorch](https://github.com/pytorch/pytorch)**
 - **[NumPy](https://github.com/numpy/numpy)**
@@ -103,37 +98,6 @@ Install final dependencies:
 python pre_first_run.py
 ```
 ---
-
-## Run It Already
-```bash
-python main_work.py
-```
-
----
-
-## Project Structure
-```
-J.A.R.V.I.S.
-├── assets
-│   └── sounds
-├── LICENSE
-├── llm
-│   ├── langchain_llm.ipynb
-│   └── loading_llm.py
-├── README.md
-├── requirements.txt
-├── stt
-│   └── wake_word_base.py
-├── torch_wheels
-├── tts
-│   └── main.py
-├── ui
-│   ├── gui.py
-│   ├── main.py
-│   ├── model_load.py
-│   └── ui-tools.py
-└── utils
-    └── audio_recorder.py
 ```
 
 ---
