@@ -1,123 +1,91 @@
-# JARVIS – Just A Rather Very Intelligent System
-"JARVIS: Smarter. Faster. Always Listening."
+# J.A.R.V.I.S.
 
-Alright, look. This is **J.A.R.V.I.S.**, your AI assistant—built smarter than whatever half-baked tech you're used to. It runs mainly on Python, obviously, and it's engineered to actually make your life easier.
+Just A Rather Very Intelligent System — Personal AI Assistant
 
----
+## Overview
 
-##  Under the Hood
+JARVIS is a personal AI assistant built from scratch following anti-bloat principles. It uses a 4-layer memory system and runs entirely locally with llama.cpp.
 
-### Voice Recognition
+## Architecture
 
-J.A.R.V.I.S. actually listens to you (unlike most people):
-- **Wake Word Detection**: Uses [OpenWakeWord](https://github.com/dscripka/openWakeWord), because it’s fast, very lightweight and doesn’t waste your time.
-- **Speech-to-Text (STT)**: [Canary](https://huggingface.co/nvidia/canary-1b-flash) gives very fast near-perfect transcription accuracy.
+- **Transport Layer**: CLI (v1) → Telegram (v2) → Voice (v3)
+- **Brain Layer**: Context assembly + LLM + tool execution
+- **Memory Layers**: 
+  - Layer 1: Live context (live_context.md)
+  - Layer 2: Session memory (sqlite-vec)
+  - Layer 3: Knowledge corpus (sqlite-vec) 
+  - Layer 4: Project files (projects/*.md)
 
-### Powerhouse Intelligence
+## Setup
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp)—it's fast, it’s local, it’s powerful. Exactly what an LLM inference engine should be. Privacy is a given; if you don’t care about privacy, that's your problem.
+1. **Install dependencies:**
+   ```bash
+   uv sync
+   ```
 
-### Text-to-Speech (TTS) That Doesn't Suck
+2. **Set up llama.cpp server:**
+   - Download Qwen2.5-32B-Instruct Q4_K_M
+   - Start llama.cpp server on localhost:8080
+   ```bash
+   ./llama-server -m models/Qwen2.5-32B-Instruct-Q4_K_M.gguf --port 8080
+   ```
 
-[Kokoro TTS](https://github.com/hexgrad/kokoro)—efficient, clear, and disturbingly human. You’ll actually enjoy listening to this thing.
----
+3. **Run JARVIS:**
+   ```bash
+   uv run jarvis
+   ```
 
-## Features (That Actually Matter)
+## Current Status
 
-- **Voice Commands**: Speak clearly, or don’t. It’ll probably figure it out anyway. Thanks to the wide-range of available ASR models you can choose from.
-- **Customizable Commands**: Use the Doctrine Manager to customize input commands your way—if you're into that.
-- **Local RAG Database**: Stores your stuff securely and instantly accessible. No cloud nonsense.
-- **Privacy Mode**: Everything stays local. Your business stays yours.
+✅ **Implemented:**
+- Memory system with sqlite-vec
+- LLM client for llama.cpp
+- Tool system (shell, note, stats, web, recall, session_recall)
+- Context assembly with compaction
+- CLI transport with rich UI
+- Live context and project file loading
 
-> ⚠️ **Disclaimer**: Powerful tech equals responsibility. Sandbox or VM is recommended. Ignore this if you think you're invincible, but don't say you were not warned.
+🔄 **In Progress:**
+- Vector search for sessions/corpus
+- Session summarization and persistence
+- Embedding generation
 
----
+## Usage
 
-## 🛠 Tech Stack (The Essentials)
+JARVIS responds to natural language queries and can use tools when needed:
 
-### Core
-- **[Canary-1b-flash](https://huggingface.co/nvidia/canary-1b-flash)**: Accurate and fast voice recognition.
-- **[Llama.cpp](https://github.com/ggml-org/llama.cpp)**: Local, blazing-fast LLM inference.
-- **[Kokoro TTS](https://github.com/hexgrad/kokoro)**: Human-like speech without the overhead.
+```
+You: Check system stats
+JARVIS: [Uses stats tool]
+System Stats:
+CPU Usage: 15.2%
+Memory Usage: 45.8%
+Disk Usage: 67.3%
 
-### Supporting Tools
-- **[Nvidia NeMo](https://github.com/NVIDIA/NeMo)**
-- **[ONNX](https://github.com/onnx/onnx)**
-- **[PyTorch](https://github.com/pytorch/pytorch)**
-- **[NumPy](https://github.com/numpy/numpy)**
-
----
-
-## Installation (You Can Handle This)
-
-### Step 1: Clone it
-```bash
-git clone git@github.com:molattam1/J.A.R.V.I.S..git
-cd J.A.R.V.I.S.
+You: Save this note about the farm project
+JARVIS: [Uses note tool]
+Note saved to /home/omar/jarvis_notes/note_20241220_143022.md
 ```
 
-### Step 2: Virtual Environment
-```bash
-python -m venv ./env
-source env/bin/activate
+## Design Principles
+
+- **One context window, one loop** — No multi-agent orchestration
+- **Memory > reasoning** — Rich retrieval beats frontier models for personal use
+- **Tools are Python functions** — No abstraction frameworks
+- **Ship v1 that works** — Iterate after proving the concept
+
+## Project Structure
+
 ```
+jarvis/
+├── brain/          # Context assembly + LLM calls
+├── memory/         # 4-layer memory system
+├── tools/          # Native Python tools
+├── transport/      # CLI transport (v1)
+└── main.py         # Entry point
 
-### Step 3: Dependencies
-- **Linux**
-```bash
-# Debian/Ubuntu
-sudo apt update && sudo apt install portaudio19-dev
-
-# Fedora
-sudo dnf install portaudio-devel
-
-# Arch/Manjaro
-sudo pacman -S portaudio
+data/
+├── memory.db       # sqlite-vec database
+├── live_context.md # Layer 1 memory
+└── projects/       # Layer 4 memory
 ```
-
-- **macOS**
-```bash
-brew install portaudio
-```
-
-- **Windows**
-```bash
-# Chocolatey
-choco install portaudio
-
-# vcpkg
-vcpkg install portaudio
-```
-
-Install Python dependencies:
-```bash
-pip install -r requirements.txt
-```
-Install final dependencies:
-```bash
-python pre_first_run.py
-```
----
-```
-
----
-
-## Contribute
-
-Think you can improve this? Good—fork it, fix it, submit it. Got something important to say? Email me at [molattamtheprogrammer@gmail.com](mailto:molattamtheprogrammer@gmail.com).
-
----
-
-## Community & Support
-- Join our **Discord**: [J.A.R.V.I.S. Community](https://discord.gg/yourinvite)
-- Follow us on **Twitter**: [@J.A.R.V.I.S._forreal](https://twitter.com/AERO_drones)
-- Check our **Forum**: [J.A.R.V.I.S. Discussions](https://github.com/yourusername/AERO/discussions)
-
-## License
-
-MIT License—open-source, so you can do something useful with your free time. Check [LICENSE](LICENSE) for details.
-
----
-
-_Created by Omar Molattam—Deal with it._ 🚀
-
