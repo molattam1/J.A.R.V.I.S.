@@ -23,14 +23,20 @@ JARVIS is a personal AI assistant built from scratch following anti-bloat princi
    uv sync
    ```
 
-2. **Set up llama.cpp server:**
-   - Download Qwen2.5-32B-Instruct Q4_K_M
+2. **Set up LLM llama.cpp server:**
+   - Download gemma-4-E4B-it-UD
    - Start llama.cpp server on localhost:8080
    ```bash
-   ./llama-server -m models/Qwen2.5-32B-Instruct-Q4_K_M.gguf --port 8080
+   ./llama-server -m models/gemma-4-E4B-it-UD.gguf --port 8080
+   ```
+2. **Set up embedding model llama.cpp server:**
+   - Download nomic-embed-text-v1.5
+   - Start llama.cpp server on localhost:8080
+   ```bash
+   ./llama-server -m models/nomic-embed-text-v1.5.Q4_K_M.gguf --embedding --port 8081 -b 2048 -c 8192 -ub 2048
    ```
 
-3. **Run JARVIS:**
+4. **Run JARVIS:**
    ```bash
    uv run jarvis
    ```
@@ -49,23 +55,6 @@ JARVIS is a personal AI assistant built from scratch following anti-bloat princi
 - Vector search for sessions/corpus
 - Session summarization and persistence
 - Embedding generation
-
-## Usage
-
-JARVIS responds to natural language queries and can use tools when needed:
-
-```
-You: Check system stats
-JARVIS: [Uses stats tool]
-System Stats:
-CPU Usage: 15.2%
-Memory Usage: 45.8%
-Disk Usage: 67.3%
-
-You: Save this note about the farm project
-JARVIS: [Uses note tool]
-Note saved to /home/omar/jarvis_notes/note_20241220_143022.md
-```
 
 ## Design Principles
 

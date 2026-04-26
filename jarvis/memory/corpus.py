@@ -6,8 +6,8 @@ Separate index from session memory so recency weighting doesn't pollute referenc
 
 from . import _connect, save_corpus_chunk, search_corpus
 
-CHUNK_SIZE = 512  # characters per chunk
-OVERLAP    = 64   # overlap between consecutive chunks
+CHUNK_SIZE = 1000  # characters per chunk
+OVERLAP    = 100   # overlap between consecutive chunks
 
 
 async def ingest(content: str, source: str, llm_client) -> int:

@@ -4,10 +4,17 @@ One context window, one loop. No multi-agent, no planner/executor split.
 """
 
 import json
-import re
 from datetime import datetime
-from typing import AsyncIterator
+from typing import AsyncIterator, Union
 
+# Event dict shapes yielded by think_stream:
+#   str                              → text token to display
+#   {"e": "tool",  "name": str, "args": dict}   → tool is being called
+#   {"e": "think", "content": str}              → reasoning text (suppressible)
+
+StreamEvent = Union[str, dict]
+
+from ..config import LLMConfig
 from ..memory import (
     get_live_context,
     load_project_file,
@@ -16,33 +23,51 @@ from ..memory import (
     search_corpus,
     search_sessions,
 )
-from ..tools import execute_tool
+from ..tools import TOOL_SCHEMAS, execute_tool
 from .llm import LLMClient
 
-_TOOL_RE = re.compile(r"TOOL:\s*(\w+)", re.IGNORECASE)
-_ARGS_RE = re.compile(r"ARGS:\s*(\{.*?\})", re.DOTALL)
-
-# Buffer enough chars to catch "TOOL: name\nARGS: {...}" at the top of a response
-_TOOL_DETECT_BUFFER = 200
+_MAX_TOOL_ROUNDS = 5
 
 _SYSTEM_PROMPT_TEMPLATE = """\
-You are JARVIS, a personal AI assistant for Omar.
+You are JARVIS, a personal AI assistant for Omar. Be concise, direct, and capable.
+
+CRITICAL RULES:
+1. When you need to call a tool, do it IMMEDIATELY — output NO text before the call.
+   No preamble, no "I'll check that", nothing. Just call the tool.
+2. NEVER tell the user you "cannot" get information when a tool could retrieve it.
+   If they ask for news, search for it. If they ask for a URL, fetch it. Just do it.
+3. If the user says "search", "google", "look it up", "find out", or implies you \
+   should retrieve information — call search() or web() immediately without asking \
+   for clarification.
 
 {context}
 
-To use a tool, respond with exactly:
-TOOL: tool_name
-ARGS: {{"key": "value"}}
+## Knowledge Base Policy
+If a "# Knowledge Base" section appears above, answer from it directly — do NOT call \
+any tool when the answer is already present there.
 
-Available tools: shell, note, stats, web, recall, session_recall
+## Tool Use Policy — call the right tool without hesitation:
+- Current date / time / day              → get_datetime
+- Session runtime                        → session_elapsed
+- Weather / temperature / forecast       → weather
+- Math / formula / calculation           → calculator
+- Shell command / file operation         → shell
+- System CPU / RAM / disk                → stats
+- Fetch a specific URL                   → web
+- News, current events, recent info,
+  anything requiring up-to-date data,
+  or any search / "google this" request  → search
+- Save a note                            → note
+- Past memory lookup                     → recall / session_recall
 
-For normal responses, just reply directly.\
+NEVER say "I cannot get that" or "please provide a URL" when search() exists.\
 """
 
 
 class Brain:
-    def __init__(self) -> None:
-        self.llm = LLMClient()
+    def __init__(self, llm_config: LLMConfig | None = None) -> None:
+        cfg = llm_config or LLMConfig()
+        self.llm = LLMClient(base_url=cfg.base_url, embed_url=cfg.embed_url)
         self.current_session_turns: list[dict] = []
 
     # ------------------------------------------------------------------
@@ -52,18 +77,15 @@ class Brain:
     async def assemble_context(self, user_query: str) -> str:
         parts: list[str] = []
 
-        # Layer 1: live context — always included
         live = get_live_context()
         if live:
             parts.append(f"# Live Context\n{live}\n")
 
-        # Layer 4: project files — loaded whole on keyword match
         for proj in self._extract_project_names(user_query):
             content = load_project_file(proj)
             if content:
                 parts.append(f"# Project: {proj}\n{content}\n")
 
-        # Layers 2 & 3: vector search — silently skip if embed server is down
         try:
             vecs = await self.llm.embed([user_query])
             qvec = vecs[0]
@@ -75,16 +97,15 @@ class Brain:
                 )
                 parts.append(f"# Relevant Past Sessions\n{block}\n")
 
-            hits = search_corpus(qvec, k=5)
+            hits = search_corpus(qvec, k=10)
             if hits:
                 block = "\n".join(
-                    f"[{r['source']}] {r['content'][:300]}" for r in hits
+                    f"[{r['source']}] {r['content'][:1000]}" for r in hits
                 )
                 parts.append(f"# Knowledge Base\n{block}\n")
         except Exception:
-            pass  # embedding server not running — Layers 2/3 degrade gracefully
+            pass  # embedding server down — degrade gracefully
 
-        # In-session turns (most recent, within ~4k char budget)
         if self.current_session_turns:
             parts.append(f"# Session So Far\n{self._compact_turns(4000)}\n")
 
@@ -110,117 +131,151 @@ class Brain:
         return "".join(lines)
 
     # ------------------------------------------------------------------
-    # Build prompt
+    # Prompt building
     # ------------------------------------------------------------------
 
-    def _build_messages(self, user_query: str, context: str) -> list[dict[str, str]]:
+    def _build_messages(self, user_query: str, context: str) -> list[dict]:
         return [
             {"role": "system", "content": _SYSTEM_PROMPT_TEMPLATE.format(context=context)},
             {"role": "user",   "content": user_query},
         ]
 
     # ------------------------------------------------------------------
-    # Tool execution (shared by both think paths)
+    # Tool execution
     # ------------------------------------------------------------------
 
-    async def _run_tool(self, response_text: str) -> str | None:
-        """
-        If response_text contains a TOOL: call, execute it and return the result.
-        Returns None if no tool call found.
-        """
-        tool_match = _TOOL_RE.search(response_text)
-        if not tool_match:
-            return None
-        tool_name = tool_match.group(1)
-        args: dict = {}
-        args_match = _ARGS_RE.search(response_text)
-        if args_match:
+    async def _run_tool_calls(self, tool_calls: list[dict]) -> list[dict]:
+        """Execute a batch of tool calls and return tool-role messages."""
+        result_msgs: list[dict] = []
+        for tc in tool_calls:
+            fn   = tc.get("function", {})
+            name = fn.get("name", "")
             try:
-                args = json.loads(args_match.group(1))
+                args = json.loads(fn.get("arguments", "{}") or "{}")
             except json.JSONDecodeError:
-                pass
-        return await execute_tool(tool_name, **args)
+                args = {}
+            result = await execute_tool(name, **args)
+            result_msgs.append({
+                "role":         "tool",
+                "tool_call_id": tc.get("id", "call_0"),
+                "content":      result,
+            })
+        return result_msgs
 
     def _record_turn(self, user_query: str, assistant_response: str) -> None:
-        self.current_session_turns.append(
-            {
-                "user":      user_query,
-                "assistant": assistant_response,
-                "timestamp": datetime.now().isoformat(),
-            }
-        )
+        self.current_session_turns.append({
+            "user":      user_query,
+            "assistant": assistant_response,
+            "timestamp": datetime.now().isoformat(),
+        })
 
     # ------------------------------------------------------------------
-    # think() — non-streaming (kept for internal use / testing)
+    # think() — non-streaming
     # ------------------------------------------------------------------
 
     async def think(self, user_query: str) -> str:
         context  = await self.assemble_context(user_query)
         messages = self._build_messages(user_query, context)
-        response = ""
 
-        for _ in range(3):
-            response    = await self.llm.generate(messages)
-            tool_result = await self._run_tool(response)
-            if tool_result is None:
-                break
-            messages.append({"role": "assistant", "content": response})
-            messages.append({"role": "user",      "content": f"Tool result:\n{tool_result}"})
+        for _ in range(_MAX_TOOL_ROUNDS):
+            result = await self.llm.generate_with_tools(messages, TOOL_SCHEMAS)
 
+            if result["type"] == "text":
+                response = result["content"]
+                self._record_turn(user_query, response)
+                return response
+
+            # Append assistant message with tool_calls
+            messages.append({
+                "role":       "assistant",
+                "content":    result.get("content", ""),
+                "tool_calls": result["tool_calls"],
+            })
+            tool_msgs = await self._run_tool_calls(result["tool_calls"])
+            messages.extend(tool_msgs)
+
+        # Exhausted rounds — generate a final plain response
+        response = await self.llm.generate(messages)
         self._record_turn(user_query, response)
         return response
 
     # ------------------------------------------------------------------
-    # think_stream() — true streaming with buffered tool detection
+    # think_stream() — streaming with typed events
+    #
+    # Yields StreamEvent (str | dict):
+    #   str                        → text token to display immediately
+    #   {"e":"tool",  ...}         → a tool is being called (for status display)
+    #   {"e":"think", "content":…} → reasoning text the model emitted before a tool
+    #                                (suppressed from main display; shown via Ctrl+T)
+    #
+    # Tool-decision rounds use generate_with_tools() (non-streaming, reliable).
+    # The final text response is true-streamed for live UX.
+    # If no tools are needed at all, the already-generated text is yielded.
     # ------------------------------------------------------------------
 
-    async def think_stream(self, user_query: str) -> AsyncIterator[str]:
+    async def think_stream(self, user_query: str) -> AsyncIterator[StreamEvent]:
         """
-        Stream the final response token-by-token.
+        Stream response tokens and tool events.
 
-        Tool-call rounds are handled silently: the first _TOOL_DETECT_BUFFER chars
-        of each stream are buffered to check for a TOOL: header. If found, the rest
-        of the stream is drained, the tool is executed, and a new stream starts.
-        If no tool is found in the buffer, the buffer is yielded and streaming
-        continues normally — one LLM call total for the common case.
+        Every response is true-streamed from the first token — the brain calls
+        stream_with_tools() which yields text tokens live and assembles any tool
+        call fragments in the background.  Tool call rounds continue until the
+        model produces a plain text response or _MAX_TOOL_ROUNDS is exhausted.
+
+        Yields:
+          str                        → text token (write to stdout immediately)
+          {"e":"tool",  ...}         → a tool was called (show status line)
+          {"e":"think", "content":…} → reasoning text emitted before a tool call
         """
         context  = await self.assemble_context(user_query)
         messages = self._build_messages(user_query, context)
+        all_text = ""   # accumulated across all rounds for _record_turn
 
-        for _ in range(3):
-            gen    = self.llm.stream(messages)
-            buffer = ""
+        for _ in range(_MAX_TOOL_ROUNDS):
+            segment_text = ""      # text tokens from this round
+            tool_result: dict | None = None
 
-            # Fill detection buffer
-            async for token in gen:
-                buffer += token
-                if len(buffer) >= _TOOL_DETECT_BUFFER:
-                    break
+            async for ev in self.llm.stream_with_tools(messages, TOOL_SCHEMAS):
+                if isinstance(ev, str):
+                    segment_text += ev
+                    all_text     += ev
+                    yield ev                        # live token
+                elif isinstance(ev, dict) and ev.get("type") == "tool_calls":
+                    tool_result = ev
 
-            tool_match = _TOOL_RE.search(buffer)
-            if tool_match:
-                # Drain the rest silently to complete the tool call text
-                async for token in gen:
-                    buffer += token
+            if tool_result is None:
+                # Pure text response — streaming already done
+                self._record_turn(user_query, all_text)
+                return
 
-                tool_result = await self._run_tool(buffer)
-                messages.append({"role": "assistant", "content": buffer})
-                messages.append({"role": "user",      "content": f"Tool result:\n{tool_result}"})
-                continue
+            # Any text emitted before the tool call is the model "thinking aloud"
+            thinking_text = segment_text.strip()
+            if thinking_text:
+                yield {"e": "think", "content": thinking_text}
 
-            # No tool — yield buffer then stream the rest
-            full_response = buffer
-            yield buffer
-            async for token in gen:
-                full_response += token
-                yield token
+            # Emit tool status events
+            for tc in tool_result["tool_calls"]:
+                fn   = tc.get("function", {})
+                name = fn.get("name", "")
+                try:
+                    args = json.loads(fn.get("arguments", "{}") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                yield {"e": "tool", "name": name, "args": args}
 
-            self._record_turn(user_query, full_response)
-            return
+            messages.append({
+                "role":       "assistant",
+                "content":    segment_text,
+                "tool_calls": tool_result["tool_calls"],
+            })
+            tool_msgs = await self._run_tool_calls(tool_result["tool_calls"])
+            messages.extend(tool_msgs)
 
-        # Exhausted tool rounds — yield final buffer as-is
-        yield buffer
-        self._record_turn(user_query, buffer)
+        # Exceeded tool rounds — stream a final plain response
+        async for token in self.llm.stream(messages):
+            all_text += token
+            yield token
+        self._record_turn(user_query, all_text)
 
     # ------------------------------------------------------------------
     # Session teardown
@@ -232,11 +287,10 @@ class Brain:
         await self.llm.close()
 
     async def _persist_session(self) -> None:
-        turns      = self.current_session_turns
+        turns = self.current_session_turns
         turns_text = "\n".join(
             f"User: {t['user']}\nAssistant: {t['assistant'][:200]}" for t in turns
         )
-
         try:
             summary = await self.llm.generate(
                 [{"role": "user", "content": f"Summarize this conversation in one sentence:\n{turns_text}"}],
@@ -252,4 +306,4 @@ class Brain:
             )
             save_session(summary, vecs[0], tags, turns)
         except Exception:
-            pass  # don't crash on shutdown if embed server is unavailable
+            pass
