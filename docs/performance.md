@@ -1,27 +1,16 @@
-# Model Performance Metrics
+# Performance
 
-## Current Hardware
-**GPU:** RTX 5070 Ti — 16 GB VRAM
-**CPU:** Ryzen 9 9950X — 16 cores / 32 threads
+## Corpus ingestion
 
-## Language Models
-| Model | VRAM Usage | % of Available VRAM | Configuration |
-|-------|------------|---------------------|---------------|
-| Qwen2.5-32B-Instruct Q4_K_M | ~13 GB | ~81% | target inference server |
+A local benchmark compared the previous per-chunk writer with the current batched writer. It inserted 1,000 passages and precomputed 768-dimensional embeddings into fresh databases, with three repetitions on Apple Silicon under Python 3.13. Timings cover Python serialization and SQLite writes, with model inference and filesystem setup excluded.
 
-## Voice Pipeline (v3 — future)
-| Model | VRAM Usage | % of Available VRAM |
-|-------|------------|---------------------|
-| Canary Flash (180M) | 1.0 GB | 6.3% |
-| Canary Flash (1B) | 3.6 GB | 22.5% |
-| Kokoro TTS (82M) | 730 MB | 4.6% |
+| Write path | Median time |
+| --- | ---: |
+| Previous connection, JSON serialization, and commit for each chunk | 1.093 s |
+| Transaction per document with binary float32 vectors | 0.074 s |
 
----
+The batched path took about one fifteenth of the previous write time in this test. It also replaces a document atomically, so a failed re-ingestion leaves the previous version available. The Python pipeline delegates vector search to sqlite-vec, local chat inference to llama.cpp, and optional speech inference to runtime libraries such as CTranslate2 and ONNX Runtime.
 
-## Legacy Reference (GTX 1660 Ti — 6 GB)
-| Model | VRAM Usage | Configuration |
-|-------|------------|---------------|
-| Gemma 3 (12B) | 5.0 GB | Default |
-| Phi-3 | 2.9 GB | n_ctx=512, n_threads=16, n_gpu_layers=16 |
-| Canary Flash (180M) | 1.0 GB | — |
-| Kokoro TTS | 730 MB | — |
+## Model memory
+
+Previous development observations on an RTX 5070 Ti with 16 GB of VRAM put Qwen2.5-32B-Instruct Q4_K_M near 13 GB and Canary Flash 180M near 1 GB. These are historical observations. Actual memory use depends on the model, quantization, context length, and runtime.

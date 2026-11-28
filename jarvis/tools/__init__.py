@@ -1,6 +1,6 @@
 """
 Tools — Python functions for JARVIS capabilities.
-Native Python for internal; MCP for external.
+The conversation pipeline controls which tools a provider can request.
 """
 
 import ast
@@ -15,9 +15,10 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import httpx
+import psutil
 
 # Captured once at import time (session start)
 _SESSION_START_MONO = time.monotonic()
@@ -331,42 +332,25 @@ async def shell(command: str) -> str:
         return f"Shell error: {e}"
 
 
-async def note(content: str, filename: Optional[str] = None) -> str:
-    """Save text content to a note file."""
-    if not filename:
-        filename = f"note_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
-    notes_dir = Path(__file__).parent.parent.parent / "data" / "notes"
+async def note(content: str, filename: str | None = None, *, notes_dir: Path) -> str:
+    """Save text content to the configured notes directory."""
+    filename = filename or f"note_{datetime.now():%Y%m%d_%H%M%S_%f}.md"
+    if filename in {".", ".."} or "/" in filename or chr(92) in filename:
+        return "Note filename must be a single filename."
     notes_dir.mkdir(parents=True, exist_ok=True)
     filepath = notes_dir / filename
-    filepath.write_text(content)
+    if filepath.is_symlink():
+        return "Choose a note filename that is not a symlink."
+    filepath.write_text(content, encoding="utf-8")
     return f"Note saved to {filepath}"
 
 
 async def stats() -> str:
     """Get current system resource stats (CPU, memory, disk)."""
-    try:
-        cpu_p = await asyncio.create_subprocess_shell(
-            "top -bn1 | grep 'Cpu(s)' | sed 's/.*, *\\([0-9.]*\\)%* id.*/\\1/' | awk '{print 100 - $1}'",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        mem_p = await asyncio.create_subprocess_shell(
-            "free | grep Mem | awk '{printf \"%.2f\", $3/$2 * 100.0}'",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        disk_p = await asyncio.create_subprocess_shell(
-            "df / | tail -1 | awk '{print $5}'",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        cpu_o, _ = await cpu_p.communicate()
-        mem_o, _ = await mem_p.communicate()
-        disk_o, _ = await disk_p.communicate()
-        return (
-            f"CPU Usage:    {cpu_o.decode().strip()}%\n"
-            f"Memory Usage: {mem_o.decode().strip()}%\n"
-            f"Disk Usage:   {disk_o.decode().strip()}"
-        )
-    except Exception as e:
-        return f"Stats error: {e}"
+    cpu = await asyncio.to_thread(psutil.cpu_percent, interval=0.1)
+    memory = psutil.virtual_memory().percent
+    disk = psutil.disk_usage(os.getcwd()).percent
+    return f"CPU Usage:    {cpu:.1f}%\nMemory Usage: {memory:.1f}%\nDisk Usage:   {disk:.1f}%"
 
 
 _GOOGLEBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
@@ -637,19 +621,9 @@ async def write_file(path: str, content: str, append: bool = False) -> str:
         return f"Write error: {e}"
 
 
-async def recall(query: str) -> str:
-    """Search long-term memory (placeholder — not yet implemented)."""
-    return "Long-term recall not yet implemented."
+LOCAL_TOOLS = {"shell", "read_file", "write_file"}
+NETWORK_TOOLS = {"web", "search", "weather"}
 
-
-async def session_recall(query: str) -> str:
-    """Search current session memory (placeholder — not yet implemented)."""
-    return "Session recall not yet implemented."
-
-
-# ---------------------------------------------------------------------------
-# Registry
-# ---------------------------------------------------------------------------
 
 TOOLS: Dict[str, Any] = {
     "shell":           shell,
@@ -663,8 +637,6 @@ TOOLS: Dict[str, Any] = {
     "weather":         weather,
     "read_file":       read_file,
     "write_file":      write_file,
-    "recall":          recall,
-    "session_recall":  session_recall,
 }
 
 TOOL_SCHEMAS: List[dict] = [
@@ -855,13 +827,15 @@ TOOL_SCHEMAS: List[dict] = [
 ]
 
 
-async def execute_tool(tool_name: str, **kwargs: Any) -> str:
+async def execute_tool(tool_name: str, arguments: dict[str, Any], *, notes_dir: Path) -> str:
     """Execute a registered tool by name."""
     fn = TOOLS.get(tool_name)
     if fn is None:
         return f"Unknown tool: {tool_name!r}. Available: {', '.join(TOOLS)}"
     try:
-        return await fn(**kwargs)
+        if tool_name == "note":
+            return await note(**arguments, notes_dir=notes_dir)
+        return await fn(**arguments)
     except TypeError as e:
         return f"Tool argument error for {tool_name!r}: {e}"
     except Exception as e:

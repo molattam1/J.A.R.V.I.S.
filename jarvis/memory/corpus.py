@@ -1,36 +1,40 @@
-"""
-Layer 3 — Knowledge corpus.
-PDFs, textbooks, scraped articles, code snippets — chunked, embedded, searchable.
-Separate index from session memory so recency weighting doesn't pollute reference material.
-"""
+"""Chunking and ingestion for the document corpus."""
 
-from . import _connect, save_corpus_chunk, search_corpus
+import asyncio
 
-CHUNK_SIZE = 1000  # characters per chunk
-OVERLAP    = 100   # overlap between consecutive chunks
+from ..brain.llm import EmbeddingProvider
+from . import MemoryStore
 
-
-async def ingest(content: str, source: str, llm_client) -> int:
-    """
-    Chunk text, embed each chunk, insert into corpus.
-    llm_client: LLMClient instance (must be running).
-    Returns count of chunks inserted.
-    """
-    chunks = _chunk(content)
-    embeddings = await llm_client.embed(chunks)
-    for i, (chunk, emb) in enumerate(zip(chunks, embeddings)):
-        save_corpus_chunk(chunk, emb, source, i)
-    return len(chunks)
+CHUNK_SIZE = 1000
+OVERLAP = 100
 
 
-def _chunk(text: str) -> list[str]:
+def _chunk(text: str, size: int = CHUNK_SIZE, overlap: int = OVERLAP) -> list[str]:
     chunks = []
-    start = 0
-    while start < len(text):
-        end = start + CHUNK_SIZE
-        chunks.append(text[start:end])
-        start = end - OVERLAP
-    return [c for c in chunks if c.strip()]
+    if not 0 <= overlap < size:
+        raise ValueError("Chunk overlap must be smaller than the chunk size")
+    for start in range(0, len(text), size - overlap):
+        chunk = text[start : start + size]
+        if chunk.strip():
+            chunks.append(chunk)
+        if start + size >= len(text):
+            break
+    return chunks
 
 
-__all__ = ["ingest", "search_corpus"]
+async def ingest(
+    content: str,
+    source: str,
+    embedder: EmbeddingProvider,
+    memory: MemoryStore,
+    *,
+    chunk_chars: int = CHUNK_SIZE,
+    chunk_overlap: int = OVERLAP,
+) -> int:
+    chunks = _chunk(content, chunk_chars, chunk_overlap)
+    if not chunks:
+        return 0
+    embeddings = await embedder.embed(chunks)
+    return await asyncio.to_thread(
+        memory.replace_document, source, embeddings.index, chunks, embeddings.vectors
+    )

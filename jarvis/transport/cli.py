@@ -7,17 +7,17 @@ import asyncio
 import json
 import random
 import sys
+from contextlib import suppress
 from pathlib import Path
 
-import httpx
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
 from rich.align import Align
-from rich.columns import Columns
 from rich.console import Console
 from rich.panel import Panel
 from rich.rule import Rule
@@ -26,24 +26,16 @@ from rich.text import Text
 
 from ..brain import Brain
 from ..config import (
-    CONFIG_PATH,
     SETTING_KEYS,
     Config,
-    LLMConfig,
+    active_chat,
+    active_embeddings,
     get_setting,
-    load_config,
     save_config,
     set_setting,
 )
-from ..memory import (
-    DATA_DIR,
-    MEMORY_DB_PATH,
-    PROJECTS_DIR,
-    get_live_context,
-    init_db,
-    scan_projects,
-    search_corpus,
-)
+from ..memory.corpus import ingest
+from ..tools import LOCAL_TOOLS
 
 console = Console()
 
@@ -406,11 +398,10 @@ _PROMPT_STYLE = Style.from_dict({
 def _read_file(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        import fitz
-        doc = fitz.open(str(path))
-        text = "\n".join(page.get_text() for page in doc)
-        doc.close()
-        return text
+        import pymupdf
+
+        with pymupdf.open(path) as document:
+            return "\n".join(page.get_text() for page in document)
     raw = path.read_bytes()
     if b"\x00" in raw[:8192]:
         raise ValueError(
@@ -438,20 +429,7 @@ def _fmt_args(args: dict) -> str:
 # LLM / embed server status check
 # ---------------------------------------------------------------------------
 
-async def _check_service(url: str) -> str:
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as c:
-            r = await c.get(url)
-            return "[green]online[/green]" if r.status_code < 500 else "[red]error[/red]"
-    except Exception:
-        return "[red]offline[/red]"
-
-
-# ---------------------------------------------------------------------------
-# Animated splash
-# ---------------------------------------------------------------------------
-
-async def _print_splash(brain: Brain, llm_cfg: LLMConfig) -> None:
+async def _print_splash(brain: Brain) -> None:
     console.print()
     console.rule("[bold blue]◈  J.A.R.V.I.S.  ◈[/bold blue]", style="blue")
     console.print()
@@ -467,19 +445,11 @@ async def _print_splash(brain: Brain, llm_cfg: LLMConfig) -> None:
     console.rule(style="dim blue")
     console.print()
 
-    # System status — async checks in parallel
-    llm_status, emb_status = await asyncio.gather(
-        _check_service(llm_cfg.health_url),
-        _check_service(llm_cfg.embed_health_url),
-    )
-
-    t = Table(show_header=False, box=None, padding=(0, 4))
-    t.add_column(style="dim")
-    t.add_column()
-    t.add_column(style="dim")
-    t.add_column()
-    t.add_row("LLM",        llm_status, "Embeddings", emb_status)
-    t.add_row("Memory DB",  str(MEMORY_DB_PATH.exists()), "Data dir", str(DATA_DIR))
+    t = Table(show_header=False, box=None, padding=(0, 3))
+    chat = active_chat(brain.cfg)
+    embeddings = active_embeddings(brain.cfg)
+    t.add_row("Chat", chat.model or chat.provider, "Embeddings", embeddings.model or embeddings.provider)
+    t.add_row("Data dir", str(brain.memory.data_dir))
     console.print(Align.center(t))
     console.print()
 
@@ -530,64 +500,46 @@ async def cmd_help(_brain: Brain, _args: str) -> None:
 
 
 async def cmd_context(_brain: Brain, _args: str) -> None:
-    text = get_live_context()
+    text = _brain.memory.live_context()
     if text:
         console.print(Panel(text, title="[bold]live_context.md[/bold]", border_style="dim"))
     else:
-        console.print("[yellow]data/live_context.md not found.[/yellow]")
+        console.print("[yellow]Add live_context.md under the configured data directory.[/yellow]")
 
 
 async def cmd_memory(_brain: Brain, _args: str) -> None:
-    import sqlite3
-    import sqlite_vec
-    if not MEMORY_DB_PATH.exists():
-        console.print("[yellow]No memory DB found.[/yellow]")
-        return
-    conn = sqlite3.connect(MEMORY_DB_PATH)
-    conn.enable_load_extension(True)
-    sqlite_vec.load(conn)
-    conn.enable_load_extension(False)
-    def _count(q: str) -> str:
-        try:
-            return str(conn.execute(q).fetchone()[0])
-        except Exception:
-            return "n/a"
-    sessions = _count("SELECT count(*) FROM sessions")
-    chunks   = _count("SELECT count(*) FROM corpus")
-    projects = _count("SELECT count(*) FROM projects")
-    conn.close()
+    sessions, chunks, projects = await asyncio.to_thread(_brain.memory.counts)
     t = Table(show_header=False, box=None, padding=(0, 2))
     t.add_column(style="bold cyan")
     t.add_column(style="white")
-    t.add_row("Saved sessions",        sessions)
-    t.add_row("Corpus chunks",         chunks)
-    t.add_row("Tracked projects",      projects)
+    t.add_row("Saved sessions",        str(sessions))
+    t.add_row("Corpus chunks",         str(chunks))
+    t.add_row("Tracked projects",      str(projects))
     t.add_row("Current session turns", str(len(_brain.current_session_turns)))
-    t.add_row("DB path",               str(MEMORY_DB_PATH))
+    t.add_row("DB path",               str(_brain.memory.db_path))
     console.print(Panel(t, title="[bold blue]Memory[/bold blue]", border_style="blue"))
 
 
 async def cmd_projects(_brain: Brain, _args: str) -> None:
-    names = scan_projects()
+    names = _brain.memory.project_names()
     if not names:
-        console.print("[yellow]No project files in data/projects/[/yellow]")
+        console.print(Text(f"No project files in {_brain.memory.projects_dir}", style="yellow"))
         return
     t = Table(show_header=False, box=None, padding=(0, 2))
     t.add_column(style="bold cyan")
     t.add_column(style="dim")
     for name in sorted(names):
-        path = PROJECTS_DIR / f"{name}.md"
+        path = _brain.memory.projects_dir / f"{name}.md"
         size = f"{path.stat().st_size:,} bytes" if path.exists() else "?"
         t.add_row(name, size)
     console.print(Panel(t, title="[bold blue]Projects[/bold blue]", border_style="blue"))
 
 
 async def cmd_tools(_brain: Brain, _args: str) -> None:
-    from ..tools import TOOL_SCHEMAS
     t = Table(show_header=True, box=None, padding=(0, 2))
     t.add_column("Tool", style="bold cyan", no_wrap=True)
     t.add_column("Description", style="white")
-    for schema in TOOL_SCHEMAS:
+    for schema in _brain.tool_schemas:
         fn = schema["function"]
         desc = fn.get("description", "").split(".")[0]  # first sentence
         t.add_row(fn["name"], desc)
@@ -613,10 +565,13 @@ async def cmd_search(brain: Brain, args: str) -> None:
     if not query:
         console.print("[red]Usage: /search <query>[/red]")
         return
+    if brain.embedder is None:
+        console.print("[yellow]Enable an embedding provider to search the corpus.[/yellow]")
+        return
     try:
         with console.status("[bold blue]Searching corpus...[/bold blue]"):
-            vecs = await brain.llm.embed([query])
-            hits = search_corpus(vecs[0], k=8)
+            batch = await brain.embedder.embed([query])
+            hits = await asyncio.to_thread(brain.memory.search, "corpus", batch.index, batch.vectors[0], 8)
     except Exception as e:
         console.print(f"[red]Search failed: {e}[/red]")
         console.print("[dim]Is the embedding server running?[/dim]")
@@ -625,8 +580,7 @@ async def cmd_search(brain: Brain, args: str) -> None:
         console.print("[yellow]No matches found in corpus.[/yellow]")
         return
     for i, hit in enumerate(hits, 1):
-        score = hit.get("score", 0)
-        console.print(f"[dim]{i}.[/dim] [cyan]{hit['source']}[/cyan] [dim](score: {score:.3f})[/dim]")
+        console.print(Text(f"{i}. {hit['source']} (distance: {hit['distance']:.3f})"))
         console.print(f"   {hit['content'][:250].strip()}")
         console.print()
 
@@ -639,40 +593,29 @@ async def cmd_ingest(brain: Brain, args: str) -> None:
     if not path.exists():
         console.print(f"[red]File not found: {path}[/red]")
         return
-    from ..memory.corpus import ingest
+    if brain.embedder is None:
+        console.print("[yellow]Enable an embedding provider to ingest documents.[/yellow]")
+        return
     try:
-        content = _read_file(path)
+        content = await asyncio.to_thread(_read_file, path)
     except Exception as e:
         console.print(f"[red]Could not read file: {e}[/red]")
         return
     console.print(f"[dim]Ingesting {path.name} ({len(content):,} chars)...[/dim]")
     try:
         with console.status("[bold blue]Embedding and storing...[/bold blue]"):
-            count = await ingest(content, source=path.name, llm_client=brain.llm)
-        console.print(f"[green]Stored {count} chunks from '{path.name}' in corpus.[/green]")
+            cfg = brain.cfg.embeddings
+            count = await ingest(content, path.name, brain.embedder, brain.memory,
+                                 chunk_chars=cfg.chunk_chars, chunk_overlap=cfg.chunk_overlap)
+        unit = "chunk" if count == 1 else "chunks"
+        console.print(Text(f"Stored {count} {unit} from '{path.name}' in corpus.", style="green"))
     except Exception as e:
         console.print(f"[red]Ingest failed: {e}[/red]")
         console.print("[dim]Is the embedding server running?[/dim]")
 
 
 async def cmd_corpus(_brain: Brain, _args: str) -> None:
-    import sqlite3
-    import sqlite_vec
-    if not MEMORY_DB_PATH.exists():
-        console.print("[yellow]No memory DB.[/yellow]")
-        return
-    conn = sqlite3.connect(MEMORY_DB_PATH)
-    conn.enable_load_extension(True)
-    sqlite_vec.load(conn)
-    conn.enable_load_extension(False)
-    try:
-        rows = conn.execute(
-            "SELECT source, count(*) as chunks, min(timestamp) as ingested"
-            " FROM corpus GROUP BY source ORDER BY ingested DESC"
-        ).fetchall()
-    except Exception:
-        rows = []
-    conn.close()
+    rows = await asyncio.to_thread(_brain.memory.corpus_sources)
     if not rows:
         console.print("[yellow]Corpus is empty. Use /ingest to add documents.[/yellow]")
         return
@@ -690,23 +633,10 @@ async def cmd_forget(_brain: Brain, args: str) -> None:
     if not source:
         console.print("[red]Usage: /forget <source name>[/red]")
         return
-    import sqlite3
-    import sqlite_vec
-    conn = sqlite3.connect(MEMORY_DB_PATH)
-    conn.enable_load_extension(True)
-    sqlite_vec.load(conn)
-    conn.enable_load_extension(False)
-    try:
-        cur = conn.execute("DELETE FROM corpus WHERE source = ?", (source,))
-        conn.commit()
-        deleted = cur.rowcount
-    except Exception as e:
-        conn.close()
-        console.print(f"[red]Failed: {e}[/red]")
-        return
-    conn.close()
+    deleted = await asyncio.to_thread(_brain.memory.forget_document, source)
     if deleted:
-        console.print(f"[green]Removed {deleted} chunks for '{source}'.[/green]")
+        unit = "chunk" if deleted == 1 else "chunks"
+        console.print(Text(f"Removed {deleted} {unit} for '{source}'.", style="green"))
     else:
         console.print(f"[yellow]No chunks found for '{source}'. Check /corpus for exact names.[/yellow]")
 
@@ -771,12 +701,11 @@ _COMMANDS: dict[str, object] = {
 # ---------------------------------------------------------------------------
 
 class CLITransport:
-    def __init__(self, brain: Brain, cfg: Config | None = None) -> None:
+    def __init__(self, brain: Brain, cfg: Config) -> None:
         self.brain          = brain
-        self._cfg           = cfg or Config()
-        self._llm_cfg       = self._cfg.llm
+        self._cfg           = cfg
         self.running        = True
-        self._show_thinking = True   # Ctrl+T toggles this
+        self._show_thinking = False
 
         kb = KeyBindings()
 
@@ -805,9 +734,9 @@ class CLITransport:
                 # Plain print — Rich console is unreliable inside run_in_terminal
                 print(f"\r  Thinking stream: {state}", flush=True)
 
-            getattr(event, "app").run_in_terminal(_render)  # type: ignore[attr-defined]
+            run_in_terminal(_render)
 
-        history_path = DATA_DIR / ".cli_history"
+        history_path = brain.memory.data_dir / ".cli_history"
         history_path.parent.mkdir(parents=True, exist_ok=True)
         self._session: PromptSession = PromptSession(
             history=FileHistory(str(history_path)),
@@ -821,18 +750,8 @@ class CLITransport:
     # ── streaming thinking (fake-stream thinking text char-by-char) ──────────
 
     async def _emit_thinking(self, text: str) -> None:
-        """Stream thinking text in dim italic before the response."""
-        console.print()
-        sys.stdout.write("\033[2m\033[3m")  # dim + italic ANSI
+        sys.stdout.write(f"\033[2;3m{text}\033[0m")
         sys.stdout.flush()
-        for char in text:
-            sys.stdout.write(char)
-            sys.stdout.flush()
-            await asyncio.sleep(0.003)
-        sys.stdout.write("\033[0m")         # reset
-        sys.stdout.flush()
-        console.print()
-        console.print()
 
     # ── main response handler ─────────────────────────────────────────────────
 
@@ -860,13 +779,16 @@ class CLITransport:
         spinner_on     = False
         first_token    = True
         had_thinking   = False
-        full_response  = ""
+        saw_response = False
 
         try:
             while True:
                 # Poll queue; show spinner while empty
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=_SPIN_INTERVAL)
+                    if self.brain.confirm is None:
+                        event = await asyncio.wait_for(queue.get(), timeout=_SPIN_INTERVAL)
+                    else:
+                        event = await queue.get()
                 except asyncio.TimeoutError:
                     frame = _SPIN_FRAMES[spinner_i % len(_SPIN_FRAMES)]
                     sys.stdout.write(f"\r\033[2m  {frame}  {spinner_msg}...\033[0m")
@@ -899,6 +821,8 @@ class CLITransport:
                 # ── tool status ──────────────────────────────────────────
                 if isinstance(event, dict) and event.get("e") == "tool":
                     name     = event.get("name", "?")
+                    if self.brain.confirm is not None and name in LOCAL_TOOLS:
+                        continue
                     args_str = _fmt_args(event.get("args", {}))
                     label    = f"{name}({args_str})" if args_str else f"{name}()"
                     console.print(Text(f"⚙  {label}", style="dim"), justify="right")
@@ -909,26 +833,27 @@ class CLITransport:
                     content = (event.get("content") or "").strip()
                     if content:
                         if self._show_thinking:
-                            await self._emit_thinking(content)
+                            if not had_thinking:
+                                sys.stdout.write("\n")
+                            await self._emit_thinking(event["content"])
                             had_thinking = True
-                        # always available for Ctrl+T history (not currently stored,
-                        # but could be extended)
                     continue
 
                 # ── text token ───────────────────────────────────────────
                 if isinstance(event, str):
                     if first_token:
-                        if not had_thinking:
-                            sys.stdout.write("\n")
+                        sys.stdout.write("\n")
                         first_token = False
                     sys.stdout.write(event)
                     sys.stdout.flush()
-                    full_response += event
+                    saw_response = True
 
         finally:
             task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
-        if full_response:
+        if saw_response or had_thinking:
             sys.stdout.write("\n")
             sys.stdout.flush()
 
@@ -937,7 +862,7 @@ class CLITransport:
     # ── main loop ─────────────────────────────────────────────────────────────
 
     async def run(self) -> None:
-        await _print_splash(self.brain, self._llm_cfg)
+        await _print_splash(self.brain)
 
         while self.running:
             try:
@@ -950,7 +875,6 @@ class CLITransport:
                     continue
 
                 if user_input.lower() in {"exit", "quit", "q"}:
-                    await self._shutdown()
                     break
 
                 if user_input.startswith("/"):
@@ -963,7 +887,6 @@ class CLITransport:
                 console.print()
                 continue
             except EOFError:
-                await self._shutdown()
                 break
             except Exception as e:
                 console.print(f"[red]Error: {e}[/red]")
@@ -974,7 +897,6 @@ class CLITransport:
         args  = parts[1] if len(parts) > 1 else ""
 
         if name in {"exit", "quit"}:
-            await self._shutdown()
             self.running = False
             return
 
@@ -1008,25 +930,24 @@ class CLITransport:
                 return
             key, value = parts[1], parts[2]
             try:
-                set_setting(self._cfg, key, value)
-                save_config(self._cfg)
-                console.print(
-                    f"[green]Set[/green] [bold]{key}[/bold] = [cyan]{value}[/cyan]  "
-                    f"[dim](saved to {CONFIG_PATH.name})[/dim]"
-                )
-                if key == "llm.mode":
-                    console.print(
-                        f"[yellow]Restart JARVIS for the mode change to take effect.[/yellow]"
-                    )
-            except (KeyError, ValueError) as e:
-                console.print(f"[red]Error: {e}[/red]")
+                from copy import deepcopy
+
+                if self._cfg.llm.provider == "demo":
+                    raise ValueError("Edit the configuration from a regular CLI session")
+                updated = deepcopy(self._cfg)
+                set_setting(updated, key, value)
+                save_config(updated)
+                self._cfg = updated
+                console.print(Text(f"Saved {key} to {self._cfg.path}. Restart JARVIS to apply changes."))
+            except (KeyError, ValueError, OSError) as e:
+                console.print(Text(f"Error: {e}", style="red"))
             return
 
         # /config  — show current settings
         t = Table(show_header=True, box=None, padding=(0, 2))
         t.add_column("Key",         style="bold cyan",  no_wrap=True)
         t.add_column("Value",       style="white")
-        t.add_column("Description", style="dim")
+        t.add_column("Type", style="dim")
         for key, desc in SETTING_KEYS:
             try:
                 val = get_setting(self._cfg, key)
@@ -1036,45 +957,23 @@ class CLITransport:
         console.print(
             Panel(
                 t,
-                title=f"[bold blue]Config[/bold blue]  [dim]{CONFIG_PATH}[/dim]",
+                title=Text(f"Config  {self._cfg.path}"),
                 border_style="blue",
             )
         )
         console.print("[dim]  /config set <key> <value>  to change a setting[/dim]")
 
-    async def _shutdown(self) -> None:
-        console.print("[dim]Saving session...[/dim]")
-        await self.brain.close_session()
-        console.print("[yellow]Goodbye.[/yellow]")
 
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-async def main() -> None:
-    cfg = load_config()
-    init_db()
-
-    server_manager = None
-    if cfg.llm.mode == "managed":
-        from ..server_manager import ServerManager
-        server_manager = ServerManager(cfg.llm.managed)
-        console.print("[dim]Starting managed servers...[/dim]")
-        try:
-            await server_manager.start()
-            console.print("[green]Managed servers ready.[/green]")
-        except Exception as e:
-            console.print(f"[yellow]Managed servers failed ({e}). Falling back to connect mode.[/yellow]")
-            server_manager = None
-
+async def confirm_tool(name: str, args: dict) -> bool:
+    console.print(Text(f"Allow {name}({_fmt_args(args)})?", style="bold yellow"))
     try:
-        transport = CLITransport(Brain(cfg.llm), cfg)
-        await transport.run()
-    finally:
-        if server_manager is not None:
-            server_manager.stop()
+        session = PromptSession()
+        return (await session.prompt_async("Type yes to approve: ")).strip().casefold() == "yes"
+    except (EOFError, KeyboardInterrupt):
+        return False
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    from ..main import main
+
+    sys.exit(main())

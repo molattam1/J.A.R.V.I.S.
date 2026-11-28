@@ -1,34 +1,35 @@
-import threading
-import time
+"""Wake-word provider interface and openWakeWord implementation."""
 
-import numpy as np
-from pydub import AudioSegment
-from pydub.playback import play
+from typing import Protocol
 
 
-def play_sound():
-    sound = AudioSegment.from_file("/home/finch/J.A.R.V.I.S./assets/sounds/startup.wav")
-    play(sound)
+class WakeDetector(Protocol):
+    def detects(self, pcm: bytes) -> bool: ...
 
-def listen_for_wake_word(mic_stream, model, callback, threshold=0.5, chunk_size=3000):
-    print("Listening for wake word...")
+    def reset(self) -> None: ...
 
-    for _ in range(5):
-        mic_stream.read(chunk_size, exception_on_overflow=False)
 
-    for _ in range(3):
-        audio_data = np.frombuffer(mic_stream.read(chunk_size, exception_on_overflow=False), dtype=np.int16)
-        prediction = model.predict(audio_data)
-        print(f"Discarded Initial Wake Word Prediction: {prediction}")
-        time.sleep(0.1)
+class OpenWakeWord:
+    def __init__(self, model: str, threshold: float) -> None:
+        if not model:
+            raise ValueError("Set voice.wake.model to an openWakeWord model name or ONNX path")
+        try:
+            import numpy as np
+            from openwakeword.model import Model
+        except ImportError as exc:
+            raise RuntimeError("Install the wake extra to use openWakeWord") from exc
+        self.np = np
+        self.threshold = threshold
+        try:
+            self.model = Model(wakeword_models=[model], inference_framework="onnx")
+        except (ValueError, FileNotFoundError) as exc:
+            raise RuntimeError(
+                "Could not load the wake model. Download openWakeWord assets or check voice.wake.model"
+            ) from exc
 
-    while True:
-        audio_data = np.frombuffer(mic_stream.read(chunk_size, exception_on_overflow=False), dtype=np.int16)
-        prediction = model.predict(audio_data)
-        print(f"Wake Word Prediction: {prediction}")
+    def detects(self, pcm: bytes) -> bool:
+        predictions = self.model.predict(self.np.frombuffer(pcm, dtype="<i2"))
+        return max(predictions.values(), default=0.0) >= self.threshold
 
-        if max(prediction.values()) >= threshold:
-            print("Wake word detected! Initiating VAD...")
-            threading.Thread(target=play_sound, daemon=True).start()
-            callback()
-            break
+    def reset(self) -> None:
+        self.model.reset()

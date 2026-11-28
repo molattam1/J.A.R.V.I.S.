@@ -1,44 +1,64 @@
-import collections
-import time
-import wave
+"""Interchangeable voice activity detectors on 16 kHz PCM blocks."""
 
-import numpy as np
-import torch
+from typing import Protocol
+
+from ..utils.normalizer import SAMPLE_RATE, VAD_FRAMES
 
 
-def record_via_vad(audio, vad_model, asr_model, transcription_callback, rate=16000, chunk_size=512, silence_threshold=2):
-    print("Recording...")
-    stream = audio.open(format=8, channels=1, rate=rate, input=True, frames_per_buffer=chunk_size)
-    pre_buffer = collections.deque(maxlen=int(rate / chunk_size))
-    frames, last_speech_time = [], None
-    recording_active = False
+class VoiceDetector(Protocol):
+    def active(self, pcm: bytes) -> bool: ...
 
-    while True:
-        data = stream.read(chunk_size, exception_on_overflow=False)
-        audio_float = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
-        confidence = vad_model(torch.tensor(audio_float).unsqueeze(0), rate).item()
+    def reset(self) -> None: ...
 
-        if confidence > 0.5:
-            last_speech_time = time.time()
-            if not recording_active:
-                print("Speech detected! Starting recording...")
-                frames.extend(pre_buffer)
-            recording_active = True
 
-        if recording_active:
-            frames.append(data)
+class EnergyVAD:
+    def __init__(self, threshold: float):
+        import numpy as np
 
-        if recording_active and last_speech_time and (time.time() - last_speech_time > silence_threshold):
-            print("Silence detected, stopping recording.")
-            filename = "temp.wav"
-            with wave.open(filename, 'wb') as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(audio.get_sample_size(8))
-                wf.setframerate(rate)
-                wf.writeframes(b''.join(frames))
+        self.np = np
+        self.threshold = threshold
 
-            transcription_callback(filename)
-            frames, recording_active, last_speech_time = [], False, None
-            print("Listening for speech...")
+    def active(self, pcm: bytes) -> bool:
+        samples = self.np.frombuffer(pcm, dtype="<i2").astype(self.np.float32)
+        return float(self.np.sqrt(self.np.mean(samples * samples))) >= self.threshold * 32768
 
-        pre_buffer.append(data)
+    def reset(self) -> None:
+        pass
+
+
+class SileroVAD:
+    """Run a Silero streaming ONNX model using its recurrent state."""
+
+    def __init__(self, model: str, threshold: float):
+        if not model:
+            raise ValueError("Set voice.vad.model to a Silero streaming ONNX file")
+        try:
+            import numpy as np
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise RuntimeError("Install the vad extra to use Silero VAD") from exc
+        self.np = np
+        self.threshold = threshold
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(
+            model, sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        if {item.name for item in self.session.get_inputs()} != {"input", "state", "sr"}:
+            raise ValueError("The Silero model must accept input, state and sr (streaming ONNX)")
+        self.input = np.zeros((1, VAD_FRAMES + 64), dtype=np.float32)
+        self.rate = np.array(SAMPLE_RATE, dtype=np.int64)
+        self.reset()
+
+    def active(self, pcm: bytes) -> bool:
+        self.input[:, 64:] = self.np.frombuffer(pcm, dtype="<i2") / 32768.0
+        probability, self.state = self.session.run(
+            None, {"input": self.input, "state": self.state, "sr": self.rate}
+        )
+        self.input[:, :64] = self.input[:, -64:]
+        return float(probability.item()) >= self.threshold
+
+    def reset(self) -> None:
+        self.input.fill(0)
+        self.state = self.np.zeros((2, 1, 128), dtype=self.np.float32)

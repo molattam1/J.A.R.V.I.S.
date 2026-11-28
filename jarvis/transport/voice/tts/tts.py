@@ -1,42 +1,95 @@
-from kokoro import KPipeline
-import tempfile
-import os
-import soundfile as sf
+"""Local and HTTP speech synthesis with in-memory playback."""
 
-# Initialize the TTS pipeline
-pipeline = KPipeline(lang_code='b', repo_id='hexgrad/Kokoro-82M', device='cuda')
+import asyncio
+from importlib.util import find_spec
+from typing import Protocol
 
-# TTS Input Text
-text = '''
-Good morning, sir. Shall we get to work ?"
-'''
+import httpx
 
-# Generate audio chunks
-generator = pipeline(text, voice='bf_isabella', speed=1.1, split_pattern=r'\n+') #bf_isabella, bf_emma
+from ....brain.llm import api_url, auth_headers
+from ....config import TTSConfig
+from ..utils.normalizer import read_wav
+from ..utils.recorder import device_id
 
-# Temporary file playback loop
-prev_temp_file = None  # Store the last temp file for deletion
 
-for i, (gs, ps, audio) in enumerate(generator):
-    print(f"Playing chunk {i+1}...")
-    
-    # Create a temporary file
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_audio_file:
-        sf.write(temp_audio_file.name, audio, 24000)  # Save the chunk in a temp file
-        temp_audio_path = temp_audio_file.name
+class Speaker(Protocol):
+    async def speak(self, text: str) -> None: ...
 
-    # Play the new chunk
-    os.system(f"aplay {temp_audio_path}")  # Use aplay (Linux) for playback
 
-    # Delete previous temp file to avoid unnecessary storage
-    if prev_temp_file and os.path.exists(prev_temp_file):
-        os.remove(prev_temp_file)
+class KokoroSpeaker:
+    def __init__(self, cfg: TTSConfig, device: str):
+        if not cfg.voice:
+            raise ValueError("Set voice.tts.voice for Kokoro")
+        try:
+            import sounddevice as sd
+            from kokoro import KPipeline
+        except (ImportError, OSError) as exc:
+            raise RuntimeError("Install the kokoro and voice extras for local synthesis") from exc
+        if (
+            cfg.language.lower() in {"a", "b", "en-us", "en-gb"}
+            and find_spec("en_core_web_sm") is None
+        ):
+            raise RuntimeError(
+                "English Kokoro speech needs the spaCy model en_core_web_sm. "
+                "See docs/architecture.md for the installation command."
+            )
+        self.sd = sd
+        self.cfg = cfg
+        self.device = device
+        self.model = KPipeline(
+            lang_code=cfg.language, repo_id=cfg.model or "hexgrad/Kokoro-82M", device=cfg.device
+        )
 
-    # Store the current file path to delete it on the next iteration
-    prev_temp_file = temp_audio_path
+    async def speak(self, text: str) -> None:
+        def play() -> None:
+            with self.sd.OutputStream(
+                samplerate=24000, channels=1, device=device_id(self.device)
+            ) as stream:
+                for _, _, audio in self.model(text, voice=self.cfg.voice, speed=self.cfg.speed):
+                    stream.write(audio.detach().cpu().numpy().reshape(-1, 1))
 
-# Final cleanup: Remove last remaining temp file
-if prev_temp_file and os.path.exists(prev_temp_file):
-    os.remove(prev_temp_file)
+        await asyncio.to_thread(play)
 
-print("Playback complete.")
+
+class OpenAISpeaker:
+    def __init__(self, cfg: TTSConfig, device: str):
+        if not (cfg.base_url and cfg.model and cfg.voice):
+            raise ValueError(
+                "Set voice.tts.base_url, voice.tts.model, and voice.tts.voice for the openai provider"
+            )
+        self.cfg = cfg
+        self.device = device
+
+    async def speak(self, text: str) -> None:
+        async with httpx.AsyncClient(timeout=self.cfg.timeout) as client:
+            response = await client.post(
+                api_url(self.cfg.base_url, "audio/speech"),
+                headers=auth_headers(self.cfg.api_key_env),
+                json={
+                    "model": self.cfg.model,
+                    "voice": self.cfg.voice,
+                    "input": text,
+                    "response_format": "wav",
+                    "speed": self.cfg.speed,
+                },
+            )
+            response.raise_for_status()
+        pcm, rate, channels = read_wav(response.content)
+
+        def play() -> None:
+            import sounddevice as sd
+
+            with sd.RawOutputStream(
+                samplerate=rate, channels=channels, dtype="int16", device=device_id(self.device)
+            ) as stream:
+                stream.write(pcm)
+
+        await asyncio.to_thread(play)
+
+
+def build_speaker(cfg: TTSConfig, device: str) -> Speaker | None:
+    if cfg.provider == "none":
+        return None
+    if cfg.provider == "openai":
+        return OpenAISpeaker(cfg, device)
+    return KokoroSpeaker(cfg, device)

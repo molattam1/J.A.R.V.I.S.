@@ -1,44 +1,56 @@
-import nemo.collections.asr as nemo_asr
-import pyaudio
-import torch
-from openwakeword.model import Model
+"""Wake detection and utterance segmentation over a continuous PCM stream."""
 
-from transcription_module import transcribe_and_print
-from vad_module import record_via_vad
-from wakeword_module import listen_for_wake_word
+from collections import deque
+from collections.abc import AsyncIterator
 
-# Load models
-oww_model = Model(wakeword_models=["hey jarvis"], inference_framework="onnx")
-vad_model, _ = torch.hub.load('snakers4/silero-vad', 'silero_vad')
-asr_model = nemo_asr.models.ASRModel.from_pretrained("nvidia/canary-180m-flash")
+from ..utils.normalizer import SAMPLE_RATE, VAD_FRAMES, WAKE_FRAMES
+from .vad import VoiceDetector
+from .wakeword import WakeDetector
 
-# Audio settings
-RATE, CHANNELS, FORMAT = 16000, 1, pyaudio.paInt16
-WAKE_CHUNK_SIZE, VAD_CHUNK = 3000, 512
-CONFIDENCE_THRESHOLD, SILENCE_THRESHOLD = 0.5, 2
 
-# Initialize mic
-audio = pyaudio.PyAudio()
-mic_stream = audio.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=WAKE_CHUNK_SIZE)
+async def capture_utterance(
+    audio: AsyncIterator[bytes],
+    vad: VoiceDetector,
+    wake: WakeDetector | None,
+    *,
+    silence_seconds: float,
+    start_timeout: float,
+    max_seconds: float,
+) -> bytes | None:
+    vad.reset()
+    if wake is not None:
+        wake.reset()
 
-# listen_for_wake_word() parameters
-params = {
-    "mic_stream": mic_stream,
-    "model": oww_model,
-    "callback": lambda: record_via_vad(audio, vad_model, asr_model, lambda f: transcribe_and_print(f, asr_model), RATE, VAD_CHUNK, SILENCE_THRESHOLD),
-    "threshold": CONFIDENCE_THRESHOLD,
-    "chunk_size": WAKE_CHUNK_SIZE
-}
+    # Keep 160 ms of pre-roll when VAD first detects speech.
+    pre_roll: deque[bytes] = deque(maxlen=5)
+    frames: list[bytes] = []
+    buffer = bytearray()
+    waited = silent = 0
+    async for data in audio:
+        buffer.extend(data)
+        while len(buffer) >= (WAKE_FRAMES if wake else VAD_FRAMES) * 2:
+            size = (WAKE_FRAMES if wake else VAD_FRAMES) * 2
+            block = bytes(buffer[:size])
+            del buffer[:size]
+            if wake is not None:
+                if wake.detects(block):
+                    wake = None
+                continue
 
-def cleanup():
-    mic_stream.stop_stream()
-    mic_stream.close()
-    audio.terminate()
-
-# Start wake word detection
-try:
-    listen_for_wake_word(**params)
-except KeyboardInterrupt:
-    print("\nStopping...")
-finally:
-    cleanup()
+            active = vad.active(block)
+            if not frames and not active:
+                pre_roll.append(block)
+                waited += VAD_FRAMES
+                if waited >= start_timeout * SAMPLE_RATE:
+                    return None
+                continue
+            if not frames:
+                frames.extend(pre_roll)
+            frames.append(block)
+            silent = 0 if active else silent + VAD_FRAMES
+            if (
+                silent >= silence_seconds * SAMPLE_RATE
+                or len(frames) * VAD_FRAMES >= max_seconds * SAMPLE_RATE
+            ):
+                return b"".join(frames)
+    return b"".join(frames) if frames else None

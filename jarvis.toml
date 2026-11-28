@@ -1,18 +1,20 @@
-# jarvis.toml — edit directly or use /config set inside JARVIS
-
-
+# Portable defaults. See README.md for managed and hosted configurations.
 [llm]
-mode      = "managed"
-base_url  = "http://localhost:8080"
-embed_url = "http://localhost:8081"
+mode = "connect"
+provider = "openai"
+base_url = "http://127.0.0.1:8080"
+tools = true
 
-[llm.managed]
-llama_cpp_path   = "/home/omar/llama.cpp"
-llm_model        = "/mnt/c/Users/omarm/Downloads/gemma-4-E4B-it-UD-Q4_K_XL.gguf"
-embed_model      = "/mnt/c/Users/omarm/Downloads/bge-small-en-v1.5-q8_0.gguf"
-llm_port         = 8080
-embed_port       = 8081
-llm_ctx          = 4096
-embed_ctx        = 512
-llm_gpu_layers   = -1
-embed_gpu_layers = 0
+[embeddings]
+provider = "openai"
+base_url = "http://127.0.0.1:8081"
+
+[voice.wake]
+provider = "none"
+
+[voice.stt]
+provider = "faster-whisper"
+model = "base"
+
+[voice.tts]
+provider = "none"

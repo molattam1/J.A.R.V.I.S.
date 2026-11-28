@@ -1,7 +1,3 @@
-# Overview
+# Development tools
 
-- This document highlights all third party tools used for the J.A.R.V.I.S. project to make it better and improve workflow
-
-1. rtk (by "rtk-ai): CLI proxy that reduces LLM token consumption by 60-90% on common dev commands. Single Rust binary, zero dependencies [reference: https://github.com/rtk-ai/rtk]
-2. Obsidian:
-3. Graphify:
+The project uses [uv](https://docs.astral.sh/uv/) to lock dependencies, [Ruff](https://docs.astral.sh/ruff/) for linting, and [pytest](https://docs.pytest.org/) for regression tests. The repository also works with local Graphify output under `graphify-out/`. Generated graphs and caches are ignored.

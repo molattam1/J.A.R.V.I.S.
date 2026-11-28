@@ -1,8 +1,18 @@
-"""
-Layer 2 — Session memory.
-Thin re-exports from the memory package; logic lives in __init__.py.
-"""
+"""Session lookup for the conversation pipeline."""
 
-from . import save_session, search_sessions
+import re
+from typing import Any
 
-__all__ = ["save_session", "search_sessions"]
+
+def matching_turns(query: str, turns: list[dict[str, Any]], limit: int = 4) -> list[dict[str, Any]]:
+    words = set(re.findall(r"\w+", query.casefold()))
+    if not words:
+        return []
+    ranked = []
+    for turn in reversed(turns):
+        content = f"{turn['user']} {turn['assistant']}".casefold()
+        score = len(words.intersection(re.findall(r"\w+", content)))
+        if score:
+            ranked.append((score, turn))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [turn for _, turn in ranked[:limit]]

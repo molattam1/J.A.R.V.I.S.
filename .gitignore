@@ -1,60 +1,49 @@
-# Python
+# Python and build output
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
-.Python
 build/
 dist/
 *.egg-info/
-MANIFEST
 
-# uv / venv
+# Environments and local configuration
 .venv/
 env/
 venv/
-ENV/
 .uv/
-__pypackages__/
+.env
+.env.*
+*.local.toml
 
-# Runtime data — never commit
-data/sessions/
-data/db/
-data/*.db
-data/*.sqlite
-data/*.sqlite-vec
-data/logs/
-!data/projects/.gitkeep
+# Personal memory, history, notes, logs and exports
+/data/*
+!/data/projects/
+/data/projects/*
+!/data/projects/.gitkeep
+jarvis_session_*.md
 
-# Models (big binaries live elsewhere)
-models/
+# Model weights, generated audio and graphs
+/models/
 *.gguf
 *.onnx
-
-# Temp audio (voice pipeline)
+*.nemo
+*.safetensors
 *.wav
 *.mp3
 *.flac
 *.ogg
 *.opus
+/graphify-out/
 
-# IDE
+# Editor and OS state
 .idea/
 .vscode/
-*.iml
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Type checkers / linters
+# Local validation artifacts
 .mypy_cache/
 .ruff_cache/
-.pytype/
-.pyre/
-cython_debug/
-
-# Tests
 .pytest_cache/
 .coverage
 htmlcov/
